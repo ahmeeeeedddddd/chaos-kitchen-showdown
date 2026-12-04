@@ -16,12 +16,15 @@ const buttonVariants = cva(
         secondary: "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80",
         ghost: "hover:bg-accent hover:text-accent-foreground",
         link: "text-primary underline-offset-4 hover:underline",
+        game: "bg-primary text-primary-foreground font-extrabold shadow-[0_4px_0_var(--wood-edge)] hover:bg-primary/90 active:translate-y-0.5 active:shadow-none rounded-xl",
+        dock: "bg-secondary text-secondary-foreground font-extrabold rounded-xl hover:bg-accent border border-border",
       },
       size: {
         default: "h-9 px-4 py-2",
         sm: "h-8 rounded-md px-3 text-xs",
         lg: "h-10 rounded-md px-8",
         icon: "h-9 w-9",
+        cinematic: "h-14 px-9 text-base rounded-2xl",
       },
     },
     defaultVariants: {
