@@ -1,0 +1,7 @@
+numpy
+pandas
+matplotlib
+fastapi
+uvicorn
+pydantic
+pytest<9
