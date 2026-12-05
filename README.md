@@ -1,24 +1,33 @@
 # Chaos Kitchen Showdown
 
-Implement exactly the screenshot and nothing else
+Reinforcement Learning university project comparing **Q-Learning**, **SARSA**, **Monte Carlo**, and an **Ensemble** agent in a simulated kitchen environment.
 
-This project was built with [Lovable](https://lovable.dev).
+## Project Structure
 
-## Build with Lovable
+- `interface/` — TanStack Start + React + TypeScript + Tailwind frontend
+- `backend/` — Python RL environment (`ChaosKitchenEnv`), tabular agents, training/evaluation scripts, and FastAPI server
+- `docs/` — Architecture and API contract documentation ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md))
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/df73ec99-a8e1-4c37-ad5d-59bda3608375).
+## Running Locally
 
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+### 1. Frontend (`interface/`)
 
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
-
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
+```powershell
+cd interface
+npm install --legacy-peer-deps
 npm run dev
 ```
+
+Runs at <http://localhost:8080/>.
+
+### 2. Backend (`backend/`)
+
+From the repository root:
+
+```powershell
+python -m venv backend\.venv
+.\backend\.venv\Scripts\pip.exe install -r backend\requirements.txt
+.\backend\.venv\Scripts\uvicorn.exe backend.server.main:app --reload --port 8000
+```
+
+API docs: <http://127.0.0.1:8000/docs>

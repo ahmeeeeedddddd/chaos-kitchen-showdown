@@ -19,8 +19,10 @@
                                     ▼
 ┌───────────────────────────────────────────────────────────────────────────┐
 │ 3. Frontend Adapter (TypeScript)                                          │
-│    src/engine/apiEngine.ts implements the same interface as mockEngine.ts │
-│    src/engine/index.ts selects mockEngine or apiEngine via VITE_USE_MOCK  │
+│    interface/src/engine/apiEngine.ts implements the same interface as     │
+│    mockEngine.ts                                                          │
+│    interface/src/engine/index.ts selects mockEngine or apiEngine via      │
+│    VITE_USE_MOCK                                                          │
 │    UI components (TopHud, KitchenCanvas, BrainDrawer, ResultsSheet, …)    │
 │    remain visually and structurally untouched.                            │
 └───────────────────────────────────────────────────────────────────────────┘
@@ -28,9 +30,9 @@
 
 ---
 
-## 2. API Contract (Derived from `src/mock/mockEngine.ts`)
+## 2. API Contract (Derived from `interface/src/mock/mockEngine.ts`)
 
-All schemas are defined in [`backend/server/schemas.py`](../backend/server/schemas.py) and match the TypeScript types in [`src/mock/mockEngine.ts`](../src/mock/mockEngine.ts).
+All schemas are defined in [`backend/server/schemas.py`](../backend/server/schemas.py) and match the TypeScript types in [`interface/src/mock/mockEngine.ts`](../interface/src/mock/mockEngine.ts).
 
 | Mock Engine Method | HTTP Endpoint | Request Body / Query | Response Body |
 | --- | --- | --- | --- |
@@ -118,27 +120,27 @@ All schemas are defined in [`backend/server/schemas.py`](../backend/server/schem
 
 ## 3. Frontend Swap Checklist (When Ready to Connect)
 
-The goal is to keep every visual component in `src/components/kitchen/` untouched.
+The goal is to keep every visual component in `interface/src/components/kitchen/` untouched.
 
-1. **Create `src/engine/apiEngine.ts`**
+1. **Create `interface/src/engine/apiEngine.ts`**
    - Implement `createApiEngine(baseUrl = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000")` exposing the same method names as `MockEngine` (`reset`, `step`, `getState`, `getQValues`, `getVotes`, `configure`, `runBatch`, `setVoteMode`).
    - Note on sync vs. async: `mockEngine.ts` methods are synchronous, whereas `fetch()` is asynchronous. Either:
      - Maintain a synchronized client-side cache inside `apiEngine.ts` updated by background/awaited requests, or
-     - Update `src/routes/index.tsx` and `src/components/kitchen/BrainDrawer.tsx` to `await` engine calls (while keeping all JSX, styles, and layout identical).
-2. **Create `src/engine/index.ts`**
+     - Update `interface/src/routes/index.tsx` and `interface/src/components/kitchen/BrainDrawer.tsx` to `await` engine calls (while keeping all JSX, styles, and layout identical).
+2. **Create `interface/src/engine/index.ts`**
    - Re-export all shared types (`AGENTS`, `ACTIONS`, `DEFAULT_SETTINGS`, `AgentId`, `Action`, `Condition`, `VoteMode`, `Settings`, `Order`, `KitchenState`, `Result`, `MockEngine`) from `@/mock/mockEngine`.
    - Export `createEngine()` which returns `createMockEngine(...)` when `import.meta.env.VITE_USE_MOCK !== "false"`, and `createApiEngine(...)` when `VITE_USE_MOCK === "false"`.
-3. **Update `src/routes/index.tsx`**
+3. **Update `interface/src/routes/index.tsx`**
    - Replace `createMockEngine(...)` instantiation with `createEngine(...)` from `@/engine`.
    - No changes to JSX, CSS classes, or component props.
 4. **Leave UI components untouched**
-   - `src/components/kitchen/BrainDrawer.tsx`
-   - `src/components/kitchen/ControlDock.tsx`
-   - `src/components/kitchen/IntroOverlay.tsx`
-   - `src/components/kitchen/KitchenCanvas.tsx`
-   - `src/components/kitchen/ResultsSheet.tsx`
-   - `src/components/kitchen/SettingsDrawer.tsx`
-   - `src/components/kitchen/TopHud.tsx`
+   - `interface/src/components/kitchen/BrainDrawer.tsx`
+   - `interface/src/components/kitchen/ControlDock.tsx`
+   - `interface/src/components/kitchen/IntroOverlay.tsx`
+   - `interface/src/components/kitchen/KitchenCanvas.tsx`
+   - `interface/src/components/kitchen/ResultsSheet.tsx`
+   - `interface/src/components/kitchen/SettingsDrawer.tsx`
+   - `interface/src/components/kitchen/TopHud.tsx`
 
 ---
 
@@ -153,5 +155,6 @@ Open two terminals from the repository root:
 
 **Terminal 2 — Frontend Dev Server:**
 ```powershell
+cd interface
 npm run dev
 ```
