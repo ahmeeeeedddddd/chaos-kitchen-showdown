@@ -7,13 +7,17 @@ export function SettingsDrawer({
   settings,
   onChange,
   onClose,
+  narratorEnabled = true,
+  onNarrator,
 }: {
   settings: Settings;
   onChange: (s: Settings) => void;
   onClose: () => void;
+  narratorEnabled?: boolean;
+  onNarrator?: (enabled: boolean) => void;
 }) {
   const controls: {
-    key: keyof Omit<Settings, "rush">;
+    key: keyof Omit<Settings, "rush" | "nChefs">;
     label: string;
     min: number;
     max: number;
@@ -80,15 +84,35 @@ export function SettingsDrawer({
           />
         </div>
       ))}
-      <div className="flex items-center justify-between border-t border-border pt-5 mb-6">
-        <label htmlFor="rush" className="text-sm font-extrabold">
-          Rush hour
-        </label>
-        <Switch
-          id="rush"
-          checked={settings.rush}
-          onCheckedChange={(rush) => onChange({ ...settings, rush })}
-        />
+      <div className="space-y-4 border-t border-border pt-5 mb-6">
+        <div className="flex items-center justify-between">
+          <label htmlFor="rush" className="text-sm font-extrabold">
+            Rush hour
+          </label>
+          <Switch
+            id="rush"
+            checked={settings.rush}
+            onCheckedChange={(rush) => onChange({ ...settings, rush })}
+          />
+        </div>
+        <div className="flex items-center justify-between">
+          <label htmlFor="two-chefs" className="text-sm font-extrabold">
+            Two chefs (MARL)
+          </label>
+          <Switch
+            id="two-chefs"
+            checked={(settings.nChefs ?? 1) === 2}
+            onCheckedChange={(two) => onChange({ ...settings, nChefs: two ? 2 : 1 })}
+          />
+        </div>
+        {onNarrator && (
+          <div className="flex items-center justify-between">
+            <label htmlFor="narrator" className="text-sm font-extrabold">
+              Spoken narrator
+            </label>
+            <Switch id="narrator" checked={narratorEnabled} onCheckedChange={onNarrator} />
+          </div>
+        )}
       </div>
       <Button
         variant="outline"

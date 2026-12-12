@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { AnimatePresence, motion, MotionConfig } from "framer-motion";
 import { Brain, SlidersHorizontal, CircleDot, Flame } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,14 +10,21 @@ import { SettingsDrawer } from "@/components/kitchen/SettingsDrawer";
 import { BrainDrawer } from "@/components/kitchen/BrainDrawer";
 import { ResultsSheet } from "@/components/kitchen/ResultsSheet";
 import { IntroOverlay, EpisodeSummary } from "@/components/kitchen/IntroOverlay";
+import { VoiceTrainer } from "@/components/kitchen/VoiceTrainer";
 import {
-  createMockEngine,
+  AGENTS,
   DEFAULT_SETTINGS,
   type AgentId,
-  type Settings,
   type Condition,
+  type QValueEntry,
+  type Result,
+  type Settings,
   type VoteMode,
+  type VotesResponse,
 } from "@/mock/mockEngine";
+import { createKitchenEngine, type EngineMode } from "@/engine/apiEngine";
+import { Narrator } from "@/voice/Narrator";
+import { WavRecorder } from "@/voice/wavRecorder";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -26,13 +33,13 @@ export const Route = createFileRoute("/")({
       {
         name: "description",
         content:
-          "An animated, browser-only kitchen playground. Watch Q-Learning, SARSA, Monte Carlo, and Ensemble agents cook and compare their decisions.",
+          "Watch Q-Learning, SARSA, Monte Carlo, and Ensemble agents cook in single-chef or cooperative two-chef mode, with MFCC + GMM-HMM voice control.",
       },
       { property: "og:title", content: "CHAOS KITCHEN — Four Agents. One Kitchen." },
       {
         property: "og:description",
         content:
-          "A little chaos, a lot of learning. Explore live agent decisions in a playful kitchen simulation.",
+          "A little chaos, a lot of learning. Explore live RL agent decisions in a playful kitchen simulation.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -40,64 +47,255 @@ export const Route = createFileRoute("/")({
   }),
   component: Index,
 });
+
 function Index() {
-  // A repeatable initial seed prevents SSR/client mismatches; subsequent steps remain varied.
+  // Instantiate engine and narrator per mounted app (never at module scope for SSR safety).
   const [engine] = useState(() => {
     let seed = 47291;
-    return createMockEngine(() => {
+    return createKitchenEngine(undefined, () => {
       seed = (seed * 16807) % 2147483647;
       return seed / 2147483647;
     });
   });
-  const [state, setState] = useState(() => engine.getState());
+  const [narrator] = useState(() => new Narrator());
+
+  const [engineMode, setEngineMode] = useState<EngineMode>("mock");
+  const [state, setState] = useState(() => engine.getInitialState());
   const [agent, setAgent] = useState<AgentId>("Ensemble");
   const [started, setStarted] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [drawer, setDrawer] = useState<"settings" | "brain" | "results" | null>(null);
+  const [drawer, setDrawer] = useState<"settings" | "brain" | "results" | "voice" | null>(null);
   const [settings, setSettings] = useState<Settings>({ ...DEFAULT_SETTINGS });
   const [heatmap, setHeatmap] = useState(false);
   const [mode, setMode] = useState<VoteMode>("Majority Voting");
   const [condition, setCondition] = useState<Condition>("Normal");
-  const [results, setResults] = useState(() => engine.runBatch(100));
+  const [results, setResults] = useState<Result[]>([]);
   const [batch, setBatch] = useState<number | null>(null);
-  const step = useCallback(() => {
-    if (!started || batch !== null) return;
-    const next = engine.step(agent);
-    setState(next);
-    if (next.complete) setPlaying(false);
-  }, [engine, agent, started, batch]);
+  const [qValues, setQValues] = useState<QValueEntry[]>(() => engine.getInitialQValues("Ensemble"));
+  const [votes, setVotes] = useState<VotesResponse>(() => engine.getInitialVotes());
+  const [narratorEnabled, setNarratorEnabled] = useState(true);
+  const [listening, setListening] = useState(false);
+  const [voiceChip, setVoiceChip] = useState<string | null>(null);
+
+  const steppingRef = useRef(false);
+  const recorderRef = useRef<WavRecorder | null>(null);
+  const chipTimerRef = useRef<number | null>(null);
+
+  // Flash a temporary voice feedback badge in the top HUD.
+  const flashVoiceChip = useCallback((text: string) => {
+    setVoiceChip(text);
+    if (chipTimerRef.current) window.clearTimeout(chipTimerRef.current);
+    chipTimerRef.current = window.setTimeout(() => setVoiceChip(null), 3500);
+  }, []);
+
+  // Refresh Q-values and ensemble votes whenever state/agent/drawer changes.
+  const refreshBrain = useCallback(
+    async (activeAgent: AgentId) => {
+      const [qv, vt] = await Promise.all([engine.getQValues(activeAgent), engine.getVotes()]);
+      setQValues(qv);
+      setVotes(vt);
+    },
+    [engine],
+  );
+
+  // Connect to the Python FastAPI backend on mount (falls back cleanly to mock).
+  useEffect(() => {
+    let alive = true;
+    engine.connect().then(async (res) => {
+      if (!alive) return;
+      setEngineMode(res.mode);
+      setState(res.state);
+      const batchRes = await engine.runBatch(30, "Normal");
+      if (alive) setResults(batchRes);
+      if (alive) refreshBrain(agent);
+    });
+    return () => {
+      alive = false;
+      narrator.cancel();
+    };
+  }, [engine, narrator]);
+
+  // Keep Brain drawer readouts synchronized when open or agent changes.
+  useEffect(() => {
+    if (drawer === "brain") refreshBrain(agent);
+  }, [drawer, agent, state.steps, mode, refreshBrain]);
+
+  // Advance one simulation step and narrate notable events.
+  const step = useCallback(async () => {
+    if (!started || batch !== null || steppingRef.current) return;
+    steppingRef.current = true;
+    try {
+      const next = await engine.step(agent);
+      setState(next);
+      setEngineMode(engine.getMode());
+      narrator.narrateStep(next, agent);
+      if (next.complete) setPlaying(false);
+    } finally {
+      steppingRef.current = false;
+    }
+  }, [engine, agent, started, batch, narrator]);
+
   const togglePlay = useCallback(() => {
     if (started && !state.complete && batch === null) setPlaying((p) => !p);
   }, [started, state.complete, batch]);
+
   const openDrawer = useCallback(
-    (target: "settings" | "brain" | "results") => {
+    (target: "settings" | "brain" | "results" | "voice") => {
       if (!started) return;
       setPlaying(false);
       setDrawer((current) => (current === target ? null : target));
     },
     [started],
   );
-  const reset = useCallback(() => {
+
+  const reset = useCallback(async () => {
     setPlaying(false);
-    setState(engine.reset());
-  }, [engine]);
+    const fresh = await engine.reset(false);
+    setState(fresh);
+    refreshBrain(agent);
+  }, [engine, agent, refreshBrain]);
+
+  // Update settings on the backend and sync any state change (e.g. 1-chef <-> 2-chef).
+  const changeSettings = useCallback(
+    async (next: Settings) => {
+      const normalized = { ...next, patienceMax: Math.max(next.patienceMin, next.patienceMax) };
+      setSettings(normalized);
+      const updated = await engine.configure(normalized);
+      setState(updated);
+      refreshBrain(agent);
+    },
+    [engine, agent, refreshBrain],
+  );
+
+  // Toggle between 1-chef and 2-chef cooperative multi-agent mode.
+  const toggleChefs = useCallback(() => {
+    const nextChefs = (settings.nChefs ?? 1) === 2 ? 1 : 2;
+    setPlaying(false);
+    changeSettings({ ...settings, nChefs: nextChefs });
+    narrator.speak(nextChefs === 2 ? "Two-chef cooperative mode enabled." : "Single-chef mode enabled.", true);
+  }, [settings, changeSettings, narrator]);
+
+  // Execute a recognized spoken command against the live simulation.
+  const executeVoiceCommand = useCallback(
+    async (cmd: string) => {
+      switch (cmd) {
+        case "start":
+          setStarted(true);
+          setDrawer(null);
+          setPlaying(true);
+          narrator.speak("Starting simulation.", true);
+          break;
+        case "pause":
+          setPlaying(false);
+          narrator.speak("Simulation paused.", true);
+          break;
+        case "reset":
+          await reset();
+          narrator.speak("Kitchen reset.", true);
+          break;
+        case "step":
+          setStarted(true);
+          setPlaying(false);
+          await step();
+          break;
+        case "status":
+          narrator.speakStatus(state, agent);
+          break;
+        case "next agent": {
+          const next = AGENTS[(AGENTS.indexOf(agent) + 1) % AGENTS.length]!;
+          setAgent(next);
+          narrator.speak(`Switched to ${next}.`, true);
+          break;
+        }
+        case "q learning":
+          setAgent("Q-Learning");
+          narrator.speak("Switched to Q-Learning.", true);
+          break;
+        case "sarsa":
+          setAgent("SARSA");
+          narrator.speak("Switched to SARSA.", true);
+          break;
+        case "monte carlo":
+          setAgent("Monte Carlo");
+          narrator.speak("Switched to Monte Carlo.", true);
+          break;
+        case "ensemble":
+          setAgent("Ensemble");
+          narrator.speak("Switched to Ensemble.", true);
+          break;
+      }
+    },
+    [agent, state, narrator, reset, step],
+  );
+
+  // Toggle push-to-talk mic recording and classify with backend MFCC + GMM-HMM.
+  const toggleVoiceCommand = useCallback(async () => {
+    if (listening && recorderRef.current) {
+      setListening(false);
+      flashVoiceChip("Recognizing…");
+      try {
+        const wav = await recorderRef.current.stop();
+        const pred = await engine.recognizeVoice(wav);
+        if (pred.command === "unknown") {
+          flashVoiceChip(`Heard: unknown (${Math.round(pred.confidence * 100)}%)`);
+          narrator.speak("Sorry, I did not recognize that command.", true);
+        } else {
+          flashVoiceChip(`Heard: ${pred.command} (${Math.round(pred.confidence * 100)}%)`);
+          await executeVoiceCommand(pred.command);
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Voice error";
+        flashVoiceChip(msg);
+      }
+      return;
+    }
+    try {
+      const rec = new WavRecorder();
+      recorderRef.current = rec;
+      await rec.start();
+      setListening(true);
+      flashVoiceChip("Listening… speak command");
+    } catch {
+      flashVoiceChip("Mic unavailable");
+    }
+  }, [listening, engine, narrator, executeVoiceCommand, flashVoiceChip]);
+
+  // Auto-step loop when playing.
   useEffect(() => {
     if (!playing || drawer || !started) return;
-    const timer = window.setInterval(step, 480 / speed);
+    const timer = window.setInterval(() => {
+      step();
+    }, 480 / speed);
     return () => window.clearInterval(timer);
   }, [playing, drawer, started, speed, step]);
+
+  // Batch evaluation runner with smooth progress bar.
   useEffect(() => {
     if (batch === null) return;
+    if (batch === 0) {
+      let alive = true;
+      engine.runBatch(50, condition).then((res) => {
+        if (!alive) return;
+        setResults(res);
+        setBatch(100);
+      });
+      return () => {
+        alive = false;
+      };
+    }
     const timer = window.setTimeout(() => {
       if (batch >= 100) {
-        setResults(engine.runBatch(100, condition));
         setBatch(null);
         setDrawer("results");
-      } else setBatch(batch + 2);
-    }, 30);
+      } else {
+        setBatch(Math.min(95, batch + 10));
+      }
+    }, 80);
     return () => window.clearTimeout(timer);
   }, [batch, engine, condition]);
+
+  // Keyboard shortcuts (Space, N, S, B, R, V, Escape).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -127,21 +325,27 @@ function Index() {
         case "r":
           openDrawer("results");
           break;
+        case "v":
+          toggleVoiceCommand();
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [started, togglePlay, step, openDrawer]);
-  function changeSettings(next: Settings) {
-    const normalized = { ...next, patienceMax: Math.max(next.patienceMin, next.patienceMax) };
-    setSettings(normalized);
-    engine.configure(normalized);
-  }
+  }, [started, togglePlay, step, openDrawer, toggleVoiceCommand]);
+
   return (
     <MotionConfig reducedMotion="user">
       <main className="kitchen-app">
         <KitchenCanvas state={state} heatmap={heatmap} onClick={() => setDrawer(null)} />
-        <TopHud state={state} agent={agent} onAgent={setAgent} />
+        <TopHud
+          state={state}
+          agent={agent}
+          onAgent={setAgent}
+          nChefs={settings.nChefs ?? 1}
+          onToggleChefs={toggleChefs}
+          voiceChip={voiceChip}
+        />
         <Button
           variant="ghost"
           className="edge-handle left glass h-auto px-0"
@@ -173,7 +377,10 @@ function Index() {
           <span>{playing ? "KITCHEN IS LIVE" : "READY WHEN YOU ARE"}</span>
         </div>
         <div className="scene-footer-right">
-          MOCK ENVIRONMENT <span className="ml-2">8 × 6</span>
+          {engineMode === "live" ? "PYTHON RL BACKEND" : "MOCK ENVIRONMENT"}{" "}
+          <span className="ml-2">
+            {state.nChefs === 2 ? "2 CHEFS · " : ""}8 × 6
+          </span>
         </div>
         <ControlDock
           playing={playing}
@@ -190,6 +397,9 @@ function Index() {
           }}
           onResults={() => openDrawer("results")}
           batch={batch}
+          listening={listening}
+          onVoiceToggle={toggleVoiceCommand}
+          onOpenVoiceTrainer={() => openDrawer("voice")}
         />
         <AnimatePresence>
           {state.rush && (
@@ -233,6 +443,12 @@ function Index() {
               settings={settings}
               onChange={changeSettings}
               onClose={() => setDrawer(null)}
+              narratorEnabled={narratorEnabled}
+              onNarrator={(enabled) => {
+                setNarratorEnabled(enabled);
+                narrator.enabled = enabled;
+                if (!enabled) narrator.cancel();
+              }}
             />
           )}
           {drawer === "brain" && (
@@ -240,14 +456,16 @@ function Index() {
               key="brain"
               state={state}
               agent={agent}
-              engine={engine}
+              qValues={qValues}
+              votes={votes}
               heatmap={heatmap}
               onHeatmap={setHeatmap}
               onClose={() => setDrawer(null)}
               mode={mode}
-              onMode={(m) => {
+              onMode={async (m) => {
                 setMode(m);
-                engine.setVoteMode(m);
+                await engine.setVoteMode(m);
+                refreshBrain(agent);
               }}
             />
           )}
@@ -256,11 +474,20 @@ function Index() {
               key="results"
               results={results}
               condition={condition}
-              onCondition={(c) => {
+              onCondition={async (c) => {
                 setCondition(c);
-                setResults(engine.runBatch(100, c));
+                const res = await engine.runBatch(50, c);
+                setResults(res);
               }}
               onClose={() => setDrawer(null)}
+            />
+          )}
+          {drawer === "voice" && (
+            <VoiceTrainer
+              key="voice"
+              engine={engine}
+              onClose={() => setDrawer(null)}
+              onTrained={() => flashVoiceChip("GMM-HMM voice ready")}
             />
           )}
         </AnimatePresence>
@@ -278,8 +505,9 @@ function Index() {
         {started && state.complete && (
           <EpisodeSummary
             state={state}
-            onNext={() => {
-              setState(engine.reset(true));
+            onNext={async () => {
+              const next = await engine.reset(true);
+              setState(next);
               setDrawer(null);
               setPlaying(true);
             }}

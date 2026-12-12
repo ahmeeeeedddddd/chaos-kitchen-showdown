@@ -424,83 +424,97 @@ export function KitchenCanvas({
           </g>
         );
       })}
-      <motion.g
-        animate={{ x: X + state.chef.x * CELL + 53, y: Y + state.chef.y * CELL + 54 }}
-        transition={{ type: "spring", stiffness: 110, damping: 20 }}
-      >
-        <ellipse cy="35" rx="33" ry="12" fill={c("shadow")} />
-        <ellipse cx="-14" cy="29" rx="10" ry="8" fill={c("pan")} />
-        <ellipse cx="14" cy="29" rx="10" ry="8" fill={c("pan")} />
-        <path
-          d="M-26 19Q-30-14 0-18Q30-14 26 19Q0 35-26 19"
-          fill={c("chef")}
-          stroke={c("success")}
-          strokeWidth="2"
-        />
-        <path d="M-15-6L-10 21H10L15-6" fill={c("paper")} />
-        <circle cx="-30" cy="9" r="8" fill={c("skin")} />
-        <circle cx="30" cy="9" r="8" fill={c("skin")} />
-        <circle cy="-20" r="24" fill={c("skin")} />
-        <ellipse cx="-21" cy="-18" rx="4" ry="6" fill={c("skin")} />
-        <ellipse cx="21" cy="-18" rx="4" ry="6" fill={c("skin")} />
-        <circle cx="-8" cy="-21" r="3" fill={c("ink")} />
-        <circle cx="8" cy="-21" r="3" fill={c("ink")} />
-        <path
-          d="M-6-11Q0-6 6-11"
-          fill="none"
-          stroke={c("ink")}
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-        <path
-          d="M-22-34Q-43-56-18-63Q-15-83 3-73Q28-79 29-59Q43-46 22-34"
-          fill={c("paper")}
-          stroke={c("metal-top")}
-          strokeWidth="2"
-        />
-        <rect
-          x="-23"
-          y="-41"
-          width="46"
-          height="12"
-          rx="4"
-          fill={c("paper")}
-          stroke={c("metal-top")}
-        />
-        {state.chef.held && (
-          <g>
-            <rect
-              x="-22"
-              y="-112"
-              width="44"
-              height="39"
-              rx="12"
-              fill={c("paper")}
-              filter="url(#softshadow)"
-            />
-            <path d="M-5-73L0-67L5-73" fill={c("paper")} />
-            <text y="-85" textAnchor="middle" fontSize="25">
-              {state.chef.held}
+      {(state.chefs?.length ? state.chefs : [state.chef]).map((chef, idx) => (
+        <motion.g
+          key={idx}
+          animate={{ x: X + chef.x * CELL + 53, y: Y + chef.y * CELL + 54 }}
+          transition={{ type: "spring", stiffness: 110, damping: 20 }}
+        >
+          <ellipse cy="35" rx="33" ry="12" fill={c("shadow")} />
+          <ellipse cx="-14" cy="29" rx="10" ry="8" fill={c("pan")} />
+          <ellipse cx="14" cy="29" rx="10" ry="8" fill={c("pan")} />
+          <path
+            d="M-26 19Q-30-14 0-18Q30-14 26 19Q0 35-26 19"
+            fill={c(idx === 0 ? "chef" : "chef-2")}
+            stroke={c(idx === 0 ? "success" : "chef-2-edge")}
+            strokeWidth="2"
+          />
+          <path d="M-15-6L-10 21H10L15-6" fill={c("paper")} />
+          <circle cx="-30" cy="9" r="8" fill={c("skin")} />
+          <circle cx="30" cy="9" r="8" fill={c("skin")} />
+          <circle cy="-20" r="24" fill={c("skin")} />
+          <ellipse cx="-21" cy="-18" rx="4" ry="6" fill={c("skin")} />
+          <ellipse cx="21" cy="-18" rx="4" ry="6" fill={c("skin")} />
+          <circle cx="-8" cy="-21" r="3" fill={c("ink")} />
+          <circle cx="8" cy="-21" r="3" fill={c("ink")} />
+          <path
+            d="M-6-11Q0-6 6-11"
+            fill="none"
+            stroke={c("ink")}
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M-22-34Q-43-56-18-63Q-15-83 3-73Q28-79 29-59Q43-46 22-34"
+            fill={c("paper")}
+            stroke={c(idx === 0 ? "metal-top" : "chef-2")}
+            strokeWidth="2"
+          />
+          <rect
+            x="-23"
+            y="-41"
+            width="46"
+            height="12"
+            rx="4"
+            fill={c("paper")}
+            stroke={c(idx === 0 ? "metal-top" : "chef-2")}
+          />
+          {state.nChefs > 1 && (
+            <text
+              y="-48"
+              textAnchor="middle"
+              fontSize="13"
+              fontWeight="900"
+              fill={c(idx === 0 ? "chef" : "chef-2")}
+            >
+              {idx + 1}
             </text>
-          </g>
-        )}
-        {state.rewardPulse > 0 && (
-          <motion.text
-            key={state.steps}
-            initial={{ y: -50, opacity: 1 }}
-            animate={{ y: -130, opacity: 0 }}
-            transition={{ duration: 1.8 }}
-            textAnchor="middle"
-            fill={c("success")}
-            stroke={c("paper")}
-            strokeWidth="1"
-            fontSize="33"
-            fontFamily="var(--font-display)"
-          >
-            +10
-          </motion.text>
-        )}
-      </motion.g>
+          )}
+          {chef.held && (
+            <g>
+              <rect
+                x="-22"
+                y="-112"
+                width="44"
+                height="39"
+                rx="12"
+                fill={c("paper")}
+                filter="url(#softshadow)"
+              />
+              <path d="M-5-73L0-67L5-73" fill={c("paper")} />
+              <text y="-85" textAnchor="middle" fontSize="25">
+                {chef.held}
+              </text>
+            </g>
+          )}
+          {idx === 0 && state.rewardPulse > 0 && (
+            <motion.text
+              key={state.steps}
+              initial={{ y: -50, opacity: 1 }}
+              animate={{ y: -130, opacity: 0 }}
+              transition={{ duration: 1.8 }}
+              textAnchor="middle"
+              fill={c("success")}
+              stroke={c("paper")}
+              strokeWidth="1"
+              fontSize="33"
+              fontFamily="var(--font-display)"
+            >
+              +{Math.round(state.rewardPulse)}
+            </motion.text>
+          )}
+        </motion.g>
+      ))}
       {state.progress > 0 && (
         <g
           transform={`translate(${cooking ? X + 7 * CELL + 5 : X + 5 * CELL + 5},${cooking ? Y + 2 * CELL - 21 : Y - 22})`}

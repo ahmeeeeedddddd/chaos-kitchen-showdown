@@ -18,7 +18,14 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import type { Action, AgentId, KitchenState, MockEngine, VoteMode } from "@/mock/mockEngine";
+import type {
+  Action,
+  AgentId,
+  KitchenState,
+  QValueEntry,
+  VoteMode,
+  VotesResponse,
+} from "@/mock/mockEngine";
 const icons: Record<Action, typeof ArrowUp> = {
   up: ArrowUp,
   down: ArrowDown,
@@ -34,7 +41,8 @@ const icons: Record<Action, typeof ArrowUp> = {
 export function BrainDrawer({
   state,
   agent,
-  engine,
+  qValues,
+  votes,
   heatmap,
   onHeatmap,
   onClose,
@@ -43,7 +51,8 @@ export function BrainDrawer({
 }: {
   state: KitchenState;
   agent: AgentId;
-  engine: MockEngine;
+  qValues: QValueEntry[];
+  votes: VotesResponse;
   heatmap: boolean;
   onHeatmap: (v: boolean) => void;
   onClose: () => void;
@@ -51,8 +60,6 @@ export function BrainDrawer({
   onMode: (v: VoteMode) => void;
 }) {
   const [tab, setTab] = useState("Live");
-  const qValues = engine.getQValues(agent);
-  const votes = engine.getVotes();
   const DecisionIcon = icons[votes.final];
   return (
     <motion.aside

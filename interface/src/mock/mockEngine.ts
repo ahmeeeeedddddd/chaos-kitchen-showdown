@@ -1,6 +1,4 @@
-/** MOCK LAYER: browser-only synthetic trajectories, Q-tables, and evaluation data.
- * Replace this engine with a JSON trajectory adapter without changing the UI.
- * No external calls, storage, or trained-model inference occur here. */
+// Browser-only mock engine used offline or before the Python backend connects.
 export const AGENTS = ["Q-Learning", "SARSA", "Monte Carlo", "Ensemble"] as const;
 export type AgentId = (typeof AGENTS)[number];
 export const ACTIONS = [
@@ -18,6 +16,7 @@ export const ACTIONS = [
 export type Action = (typeof ACTIONS)[number];
 export type Condition = "Normal" | "Rush Hour" | "Low Patience";
 export type VoteMode = "Majority Voting" | "Q-Value Averaging";
+
 export interface Settings {
   arrivalRate: number;
   customers: number;
@@ -27,7 +26,9 @@ export interface Settings {
   rush: boolean;
   intensity: number;
   episodeLimit: number;
+  nChefs?: number;
 }
+
 export const DEFAULT_SETTINGS: Settings = {
   arrivalRate: 35,
   customers: 4,
@@ -37,7 +38,9 @@ export const DEFAULT_SETTINGS: Settings = {
   rush: true,
   intensity: 2,
   episodeLimit: 240,
+  nChefs: 1,
 };
+
 export interface Order {
   id: number;
   name: string;
@@ -45,8 +48,26 @@ export interface Order {
   patience: number;
   maxPatience: number;
 }
+
+export interface ChefState {
+  x: number;
+  y: number;
+  held: string | null;
+  action?: Action;
+}
+
+export interface KitchenEvent {
+  type: string;
+  text: string;
+  chef?: number;
+  order?: number;
+  reward?: number;
+}
+
 export interface KitchenState {
-  chef: { x: number; y: number; held: string | null };
+  chef: ChefState;
+  chefs: ChefState[];
+  nChefs: number;
   steps: number;
   reward: number;
   served: number;
@@ -55,6 +76,7 @@ export interface KitchenState {
   logs: { id: number; text: string; kind: "good" | "bad" | "info" }[];
   progress: number;
   phase: number;
+  stoveStatus?: "empty" | "cooking" | "ready";
   action: Action;
   rush: boolean;
   burnt: boolean;
@@ -62,7 +84,23 @@ export interface KitchenState {
   episode: number;
   rewardPulse: number;
   cookAge: number;
+  events?: KitchenEvent[];
 }
+
+export interface QValueEntry {
+  action: Action;
+  value: number;
+  chosen: boolean;
+}
+
+export interface VotesResponse {
+  votes: { agent: AgentId; action: Action }[];
+  counts: { action: Action; count: number }[];
+  final: Action;
+  tied: boolean;
+  mode: VoteMode;
+}
+
 export interface Result {
   agent: AgentId;
   reward: number;
@@ -72,24 +110,32 @@ export interface Result {
   curve: { episode: number; reward: number }[];
   convergence: number;
 }
+
+// Station access cells matching KitchenCanvas and ChaosKitchenEnv.
 const targets = [
   { x: 1, y: 1, action: "pick up" },
-  { x: 2, y: 1, action: "chop" },
+  { x: 5, y: 1, action: "chop" },
   { x: 6, y: 2, action: "cook" },
-  { x: 5, y: 4, action: "plate" },
+  { x: 1, y: 4, action: "plate" },
   { x: 3, y: 4, action: "serve" },
 ] as const;
+
 const dishes = [
   { name: "Garden burger", icon: "🍔" },
   { name: "Fresh salad", icon: "🥗" },
   { name: "Pan-seared steak", icon: "🥩" },
 ];
+
+// Instantiate a deterministic or seeded mock engine per mounted app.
 export function createMockEngine(random: () => number = Math.random) {
-  let settings = { ...DEFAULT_SETTINGS };
+  let settings: Settings = { ...DEFAULT_SETTINGS };
   let voteMode: VoteMode = "Majority Voting";
   let nextOrder = 1;
   let logId = 0;
+  let partnerPhase = 2;
   let state: KitchenState;
+
+  // Create one synthetic customer order with randomized patience.
   function addOrder(): Order {
     const dish = dishes[Math.floor(random() * dishes.length)] ?? dishes[0];
     const patience =
@@ -102,14 +148,25 @@ export function createMockEngine(random: () => number = Math.random) {
       maxPatience: patience,
     };
   }
+
+  // Push a log entry onto the event history.
   function log(text: string, kind: "good" | "bad" | "info" = "info") {
     state.logs = [{ id: ++logId, text, kind }, ...state.logs].slice(0, 80);
   }
+
+  // Reset shift state for 1 or 2 chefs.
   function reset(nextEpisode = false) {
     const episode = nextEpisode && state ? state.episode + 1 : 1;
+    const nChefs = (settings.nChefs ?? 1) >= 2 ? 2 : 1;
     nextOrder = 1;
+    partnerPhase = 2;
+    const chef0: ChefState = { x: 3, y: 2, held: null, action: "wait" };
+    const chefs: ChefState[] =
+      nChefs === 2 ? [chef0, { x: 4, y: 3, held: null, action: "wait" }] : [chef0];
     state = {
-      chef: { x: 3, y: 2, held: null },
+      chef: chef0,
+      chefs,
+      nChefs,
       steps: 0,
       reward: 0,
       served: 0,
@@ -118,6 +175,7 @@ export function createMockEngine(random: () => number = Math.random) {
       logs: [],
       progress: 0,
       phase: 0,
+      stoveStatus: "empty",
       action: "wait",
       rush: false,
       burnt: false,
@@ -125,22 +183,34 @@ export function createMockEngine(random: () => number = Math.random) {
       episode,
       rewardPulse: 0,
       cookAge: 0,
+      events: [],
     };
     log("Kitchen ready. A fresh shift begins.");
     return getState();
   }
+
+  // Deep-clone current state so callers cannot mutate engine internals.
   function getState(): KitchenState {
     return structuredClone(state);
   }
-  function nextAction(): Action {
-    const target = targets[state.phase] ?? targets[0];
-    if (state.chef.x < target.x) return "right";
-    if (state.chef.x > target.x) return "left";
-    if (state.chef.y < target.y) return "down";
-    if (state.chef.y > target.y) return "up";
+
+  // Scripted navigation step toward the current pipeline station.
+  function nextActionFor(chef: ChefState, phase: number): Action {
+    const target = targets[phase] ?? targets[0];
+    if (chef.x < target.x) return "right";
+    if (chef.x > target.x) return "left";
+    if (chef.y < target.y) return "down";
+    if (chef.y > target.y) return "up";
     return target.action;
   }
-  function getQValues(agent: AgentId = "Ensemble") {
+
+  // Next scripted action for chef 0.
+  function nextAction(): Action {
+    return nextActionFor(state.chef, state.phase);
+  }
+
+  // Synthetic per-action Q-values for offline visualization.
+  function getQValues(agent: AgentId = "Ensemble"): QValueEntry[] {
     const best = nextAction();
     const offset = AGENTS.indexOf(agent);
     return ACTIONS.map((action, i) => ({
@@ -154,7 +224,9 @@ export function createMockEngine(random: () => number = Math.random) {
       chosen: action === state.action,
     }));
   }
-  function getVotes() {
+
+  // Synthetic ensemble votes for offline visualization.
+  function getVotes(): VotesResponse {
     const preferred = nextAction();
     const votes = AGENTS.slice(0, 3).map((agent, i) => ({
       agent,
@@ -177,29 +249,42 @@ export function createMockEngine(random: () => number = Math.random) {
         : (counts.find((c) => c.count === highest)?.action ?? preferred);
     return { votes, counts, final, tied, mode: voteMode };
   }
+
+  // Advance one mock simulation step.
   function step(agent: AgentId) {
     if (state.complete) return getState();
     state.steps++;
     state.burnt = false;
     state.rewardPulse = 0;
+    const events: KitchenEvent[] = [];
+
     const rush = settings.rush && state.steps % 100 >= 65 && state.steps % 100 < 90;
-    if (rush && !state.rush) log("Rush hour! Orders are piling up.");
+    if (rush && !state.rush) {
+      log("Rush hour! Orders are piling up.");
+      events.push({ type: "rush_start", text: "Rush hour! Orders are piling up." });
+    }
     state.rush = rush;
+
     const arrival = Math.max(5, Math.round(settings.arrivalRate / (rush ? settings.intensity : 1)));
     if (state.steps % arrival === 0 && state.orders.length < settings.customers) {
-      state.orders.push(addOrder());
+      const o = addOrder();
+      state.orders.push(o);
       log("A new order just arrived.");
+      events.push({ type: "order_arrived", text: `New order: ${o.name}.` });
     }
+
     state.orders = state.orders.filter((order) => {
       order.patience--;
       if (order.patience <= 0) {
         state.failed++;
         state.reward -= 5;
         log(`Customer #${order.id} left angry`, "bad");
+        events.push({ type: "customer_left", text: `Customer #${order.id} left angry.` });
         return false;
       }
       return true;
     });
+
     let action = agent === "Ensemble" ? getVotes().final : nextAction();
     if (
       (agent === "SARSA" && state.steps % 6 === 0) ||
@@ -207,6 +292,8 @@ export function createMockEngine(random: () => number = Math.random) {
     )
       action = "wait";
     state.action = action;
+    state.chef.action = action;
+
     if (action === "up") state.chef.y = Math.max(1, state.chef.y - 1);
     else if (action === "down") state.chef.y = Math.min(4, state.chef.y + 1);
     else if (action === "left") state.chef.x = Math.max(1, state.chef.x - 1);
@@ -215,6 +302,7 @@ export function createMockEngine(random: () => number = Math.random) {
       state.chef.held = "🍅";
       state.phase = 1;
       log("Picked up tomato");
+      events.push({ type: "picked", text: "Picked up fresh ingredients." });
     } else if (action === "chop") {
       state.progress += agent === "Q-Learning" ? 50 : 34;
       if (state.progress >= 100) {
@@ -222,9 +310,11 @@ export function createMockEngine(random: () => number = Math.random) {
         state.phase = 2;
         state.chef.held = "🥬";
         log("Ingredients chopped");
+        events.push({ type: "chopped", text: "Ingredients chopped." });
       }
     } else if (action === "cook") {
       state.cookAge++;
+      state.stoveStatus = "cooking";
       state.progress += agent === "Q-Learning" ? 45 : 34;
       if ((agent === "Q-Learning" && random() < 0.13) || state.cookAge >= settings.burnTime) {
         state.burnt = true;
@@ -232,19 +322,25 @@ export function createMockEngine(random: () => number = Math.random) {
         state.phase = 0;
         state.progress = 0;
         state.cookAge = 0;
+        state.stoveStatus = "empty";
         state.chef.held = null;
         log("Burnt the steak!", "bad");
+        events.push({ type: "burnt", text: "Burnt the steak!" });
       } else if (state.progress >= 100) {
         state.progress = 0;
         state.phase = 3;
         state.cookAge = 0;
+        state.stoveStatus = "ready";
         state.chef.held = "🥩";
         log("Cooked to perfection", "good");
+        events.push({ type: "collected", text: "Cooked to perfection." });
       }
     } else if (action === "plate") {
       state.chef.held = "🍔";
       state.phase = 4;
+      state.stoveStatus = "empty";
       log("Order plated and ready");
+      events.push({ type: "plated", text: "Order plated and ready." });
     } else if (action === "serve") {
       const order = state.orders.shift();
       if (order) {
@@ -252,18 +348,49 @@ export function createMockEngine(random: () => number = Math.random) {
         state.served++;
         state.rewardPulse = 10;
         log(`Order #${order.id} served`, "good");
+        events.push({ type: "served", text: `Order #${order.id} served.` });
       }
       state.chef.held = null;
       state.phase = 0;
     }
+
+    // Move second chef in mock 2-chef mode while avoiding chef 0's cell.
+    if (state.chefs.length > 1) {
+      const p = state.chefs[1]!;
+      const pAct = nextActionFor(p, partnerPhase);
+      p.action = pAct;
+      const nx = p.x + (pAct === "right" ? 1 : pAct === "left" ? -1 : 0);
+      const ny = p.y + (pAct === "down" ? 1 : pAct === "up" ? -1 : 0);
+      if (["up", "down", "left", "right"].includes(pAct)) {
+        if (nx !== state.chef.x || ny !== state.chef.y) {
+          p.x = Math.max(1, Math.min(6, nx));
+          p.y = Math.max(1, Math.min(4, ny));
+        }
+      } else {
+        partnerPhase = (partnerPhase + 1) % targets.length;
+        p.held = [null, "🍅", "🥬", "🥩", "🍔"][partnerPhase] ?? null;
+      }
+    }
+
+    state.chefs[0] = state.chef;
     state.complete = state.steps >= settings.episodeLimit;
-    if (state.complete) log("Shift complete. Great work, chef!", "good");
+    if (state.complete) {
+      log("Shift complete. Great work, chef!", "good");
+      events.push({ type: "shift_complete", text: "Shift complete." });
+    }
+    state.events = events;
     return getState();
   }
+
+  // Apply settings updates and resize chef roster if nChefs changed.
   function configure(patch: Partial<Settings>) {
+    const prevChefs = settings.nChefs ?? 1;
     settings = { ...settings, ...patch };
     if (settings.patienceMax < settings.patienceMin) settings.patienceMax = settings.patienceMin;
+    if ((settings.nChefs ?? 1) !== prevChefs) reset(false);
   }
+
+  // Generate synthetic batch evaluation curves for offline demo mode.
   function runBatch(n: number, condition: Condition = "Normal"): Result[] {
     const difficulty = condition === "Normal" ? 1 : condition === "Rush Hour" ? 0.78 : 0.64;
     return AGENTS.map((agent, i) => {
@@ -285,6 +412,7 @@ export function createMockEngine(random: () => number = Math.random) {
       };
     });
   }
+
   reset();
   return {
     reset,
@@ -299,4 +427,5 @@ export function createMockEngine(random: () => number = Math.random) {
     },
   };
 }
+
 export type MockEngine = ReturnType<typeof createMockEngine>;

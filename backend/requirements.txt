@@ -4,4 +4,8 @@ matplotlib
 fastapi
 uvicorn
 pydantic
-pytest<9
+python-multipart
+librosa
+hmmlearn
+soundfile
+scipy

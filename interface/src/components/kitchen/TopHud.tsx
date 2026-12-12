@@ -1,14 +1,20 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { AGENTS, type AgentId, type KitchenState } from "@/mock/mockEngine";
-import { Clock3, Sparkles } from "lucide-react";
+import { Clock3, Sparkles, Users } from "lucide-react";
 export function TopHud({
   state,
   agent,
   onAgent,
+  nChefs = 1,
+  onToggleChefs,
+  voiceChip,
 }: {
   state: KitchenState;
   agent: AgentId;
   onAgent: (id: AgentId) => void;
+  nChefs?: number;
+  onToggleChefs?: () => void;
+  voiceChip?: string | null;
 }) {
   const success =
     state.served + state.failed
@@ -21,19 +27,35 @@ export function TopHud({
           CHAOS <span>KITCHEN</span>
         </div>
         <div className="brand-sub">A LITTLE CHAOS. A LOT OF LEARNING.</div>
-        <label className="agent-pill glass">
-          <span className="live-dot" />
-          <select
-            aria-label="Active agent"
-            value={agent}
-            onChange={(e) => onAgent(e.target.value as AgentId)}
-          >
-            {AGENTS.map((a) => (
-              <option key={a}>{a}</option>
-            ))}
-          </select>
-          <Sparkles size={13} />
-        </label>
+        <div className="flex items-center gap-2 flex-wrap">
+          <label className="agent-pill glass">
+            <span className="live-dot" />
+            <select
+              aria-label="Active agent"
+              value={agent}
+              onChange={(e) => onAgent(e.target.value as AgentId)}
+            >
+              {AGENTS.map((a) => (
+                <option key={a}>{a}</option>
+              ))}
+            </select>
+            <Sparkles size={13} />
+          </label>
+          {onToggleChefs && (
+            <button
+              type="button"
+              className="agent-pill glass cursor-pointer"
+              title="Toggle 1-Chef / 2-Chef Multi-Agent mode"
+              onClick={onToggleChefs}
+            >
+              <Users size={13} />
+              <span className="text-xs font-extrabold">{nChefs === 2 ? "2 Chefs" : "1 Chef"}</span>
+            </button>
+          )}
+          {voiceChip && (
+            <span className="agent-pill glass text-xs font-extrabold">{voiceChip}</span>
+          )}
+        </div>
       </div>
       <div className="order-rail" aria-label="Order queue">
         <AnimatePresence mode="popLayout">

@@ -6,6 +6,9 @@ import {
   ChartNoAxesCombined,
   FlaskConical,
   LoaderCircle,
+  Mic,
+  Square,
+  AudioLines,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 export function ControlDock({
@@ -18,6 +21,9 @@ export function ControlDock({
   onBatch,
   onResults,
   batch,
+  listening,
+  onVoiceToggle,
+  onOpenVoiceTrainer,
 }: {
   playing: boolean;
   onPlay: () => void;
@@ -28,6 +34,9 @@ export function ControlDock({
   onBatch: () => void;
   onResults: () => void;
   batch: number | null;
+  listening?: boolean;
+  onVoiceToggle?: () => void;
+  onOpenVoiceTrainer?: () => void;
 }) {
   return (
     <nav className="control-dock glass" aria-label="Simulation controls">
@@ -74,6 +83,31 @@ export function ControlDock({
       <Button variant="ghost" size="icon" title="Results" aria-label="Results" onClick={onResults}>
         <ChartNoAxesCombined />
       </Button>
+      {onVoiceToggle && (
+        <>
+          <div className="dock-divider" />
+          <Button
+            variant={listening ? "destructive" : "ghost"}
+            size="icon"
+            title={listening ? "Stop & recognize command" : "Speak voice command (V)"}
+            aria-label={listening ? "Stop voice command" : "Speak voice command"}
+            onClick={onVoiceToggle}
+          >
+            {listening ? <Square size={15} /> : <Mic />}
+          </Button>
+          {onOpenVoiceTrainer && (
+            <Button
+              variant="ghost"
+              size="icon"
+              title="Voice Trainer (MFCC + GMM-HMM)"
+              aria-label="Voice Trainer"
+              onClick={onOpenVoiceTrainer}
+            >
+              <AudioLines />
+            </Button>
+          )}
+        </>
+      )}
     </nav>
   );
 }
