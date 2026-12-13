@@ -55,6 +55,30 @@ DISHES = (
 Obs = tuple[int, ...]
 
 
+# Interior (x, y) cell for an observation's position index.
+def obs_cell(obs: Obs) -> tuple[int, int]:
+    return obs[0] % FLOOR_W + FLOOR_X.start, obs[0] // FLOOR_W + FLOOR_Y.start
+
+
+# Per-action validity derived from an observation alone (used by the ensemble and HRL).
+# Moves into the other chef are still reported valid: partner position is not observed.
+def valid_action_mask(obs: Obs) -> list[bool]:
+    x, y = obs_cell(obs)
+    held, stove, orders = obs[1], obs[2], obs[3]
+    stove_ready = stove in (2, 3)
+    mask = [nx in FLOOR_X and ny in FLOOR_Y for nx, ny in ((x + dx, y + dy) for dx, dy in MOVES.values())]
+    pos = (x, y)
+    mask += [
+        (pos in CRATE_CELLS and held == NONE) or (pos in STOVE_CELLS and held == NONE and stove_ready),  # pick up
+        pos in PREP_CELLS and held == RAW,  # chop
+        pos in STOVE_CELLS and held == CHOPPED and stove == 0,  # cook
+        pos in PLATE_CELLS and held == COOKED,  # plate
+        pos in PASS_CELLS and held == PLATED and orders > 0,  # serve
+        True,  # wait
+    ]
+    return mask
+
+
 # One chef: grid position, held item and last action.
 @dataclass
 class Chef:
