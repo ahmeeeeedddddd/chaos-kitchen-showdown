@@ -1,7 +1,15 @@
 import { motion } from "framer-motion";
 import { ArrowRight, ChefHat, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-export function IntroOverlay({ onStart }: { onStart: () => void }) {
+import type { EngineMode } from "@/engine/apiEngine";
+
+export function IntroOverlay({
+  onStart,
+  engineMode = "mock",
+}: {
+  onStart: () => void;
+  engineMode?: EngineMode;
+}) {
   return (
     <motion.div className="intro" exit={{ opacity: 0 }} transition={{ duration: 0.5 }}>
       <motion.div
@@ -20,12 +28,16 @@ export function IntroOverlay({ onStart }: { onStart: () => void }) {
           Start Cooking <ArrowRight />
         </Button>
         <div className="intro-note flex items-center justify-center gap-2">
-          <Sparkles size={12} /> MOCK SIMULATION · NO SOUND · ALL THE CHAOS
+          <Sparkles size={12} />{" "}
+          {engineMode === "live"
+            ? "LIVE PYTHON RL BACKEND · TRAINED POLICIES"
+            : "MOCK FALLBACK · START BACKEND FOR TRAINED POLICIES"}
         </div>
       </motion.div>
     </motion.div>
   );
 }
+
 export function EpisodeSummary({
   state,
   onNext,

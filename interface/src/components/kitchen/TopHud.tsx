@@ -1,6 +1,12 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { AGENTS, type AgentId, type KitchenState } from "@/mock/mockEngine";
-import { Clock3, Sparkles, Users } from "lucide-react";
+import { Clock3, Gauge, Sparkles, Users } from "lucide-react";
+
+function formatDelta(val: number | undefined): string {
+  if (!val) return "";
+  return val > 0 ? `+${val}` : `${val}`;
+}
+
 export function TopHud({
   state,
   agent,
@@ -20,6 +26,11 @@ export function TopHud({
     state.served + state.failed
       ? Math.round((state.served / (state.served + state.failed)) * 100)
       : 0;
+  const adaptive = state.adaptive;
+  const arrivalDelta = formatDelta(adaptive?.deltas?.["arrivalRate"]);
+  const burnDelta = formatDelta(adaptive?.deltas?.["burnTime"]);
+  const patDelta = formatDelta(adaptive?.deltas?.["patienceMin"]);
+
   return (
     <header className="top-hud">
       <div>
@@ -51,6 +62,26 @@ export function TopHud({
               <Users size={13} />
               <span className="text-xs font-extrabold">{nChefs === 2 ? "2 Chefs" : "1 Chef"}</span>
             </button>
+          )}
+          {adaptive && (
+            <span
+              className="agent-pill glass text-xs font-extrabold"
+              title={`Difficulty Lv.${adaptive.level}/${adaptive.maxLevel} (${adaptive.label}) · Arrival: ${adaptive.arrivalRate} steps · Patience: ${adaptive.patienceMin}-${adaptive.patienceMax} · Burn: ${adaptive.burnTime} steps`}
+              aria-label="Difficulty status"
+            >
+              <Gauge size={13} className={adaptive.enabled ? "text-success" : "text-muted-foreground"} />
+              <span>
+                {adaptive.enabled ? "Adaptive " : ""}Lv.{adaptive.level} {adaptive.label}
+              </span>
+              {adaptive.enabled && (
+                <span className="text-[10px] font-bold text-muted-foreground">
+                  arr {adaptive.arrivalRate}
+                  {arrivalDelta ? ` (${arrivalDelta})` : ""} · pat {adaptive.patienceMin}-{adaptive.patienceMax}
+                  {patDelta ? ` (${patDelta})` : ""} · burn {adaptive.burnTime}
+                  {burnDelta ? ` (${burnDelta})` : ""}
+                </span>
+              )}
+            </span>
           )}
           {voiceChip && (
             <span className="agent-pill glass text-xs font-extrabold">{voiceChip}</span>

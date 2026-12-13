@@ -27,6 +27,28 @@ export interface Settings {
   intensity: number;
   episodeLimit: number;
   nChefs?: number;
+  adaptive?: boolean;
+}
+
+export interface AdaptiveStatus {
+  enabled: boolean;
+  level: number;
+  maxLevel: number;
+  label: string;
+  arrivalRate: number;
+  patienceMin: number;
+  patienceMax: number;
+  burnTime: number;
+  rush: boolean;
+  intensity: number;
+  deltas: Record<string, number>;
+  recentAvgReward: number;
+  recentSuccessRate: number;
+  windowCount: number;
+  windowSize: number;
+  cooldownRemaining: number;
+  episodesSeen: number;
+  lastTransition: Record<string, unknown> | null;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -39,6 +61,7 @@ export const DEFAULT_SETTINGS: Settings = {
   intensity: 2,
   episodeLimit: 240,
   nChefs: 1,
+  adaptive: false,
 };
 
 export interface Order {
@@ -85,6 +108,7 @@ export interface KitchenState {
   rewardPulse: number;
   cookAge: number;
   events?: KitchenEvent[];
+  adaptive?: AdaptiveStatus;
 }
 
 export interface QValueEntry {
@@ -126,6 +150,14 @@ const dishes = [
   { name: "Pan-seared steak", icon: "🥩" },
 ];
 
+const LEVEL_LABELS: Record<number, string> = {
+  1: "Relaxed",
+  2: "Easy",
+  3: "Normal",
+  4: "Challenging",
+  5: "Chaos",
+};
+
 // Instantiate a deterministic or seeded mock engine per mounted app.
 export function createMockEngine(random: () => number = Math.random) {
   let settings: Settings = { ...DEFAULT_SETTINGS };
@@ -133,7 +165,40 @@ export function createMockEngine(random: () => number = Math.random) {
   let nextOrder = 1;
   let logId = 0;
   let partnerPhase = 2;
+  let difficultyLevel = 3;
+  let episodesSeen = 0;
   let state: KitchenState;
+
+  function buildAdaptiveStatus(): AdaptiveStatus {
+    return {
+      enabled: Boolean(settings.adaptive),
+      level: difficultyLevel,
+      maxLevel: 5,
+      label: LEVEL_LABELS[difficultyLevel] ?? "Normal",
+      arrivalRate: settings.arrivalRate,
+      patienceMin: settings.patienceMin,
+      patienceMax: settings.patienceMax,
+      burnTime: settings.burnTime,
+      rush: settings.rush,
+      intensity: settings.intensity,
+      deltas: {
+        arrivalRate: settings.arrivalRate - DEFAULT_SETTINGS.arrivalRate,
+        patienceMin: settings.patienceMin - DEFAULT_SETTINGS.patienceMin,
+        patienceMax: settings.patienceMax - DEFAULT_SETTINGS.patienceMax,
+        burnTime: settings.burnTime - DEFAULT_SETTINGS.burnTime,
+      },
+      recentAvgReward: state ? state.reward : 0,
+      recentSuccessRate:
+        state && state.served + state.failed > 0
+          ? Math.round((state.served / (state.served + state.failed)) * 100)
+          : 0,
+      windowCount: Math.min(5, episodesSeen),
+      windowSize: 5,
+      cooldownRemaining: 0,
+      episodesSeen,
+      lastTransition: null,
+    };
+  }
 
   // Create one synthetic customer order with randomized patience.
   function addOrder(): Order {
@@ -184,6 +249,7 @@ export function createMockEngine(random: () => number = Math.random) {
       rewardPulse: 0,
       cookAge: 0,
       events: [],
+      adaptive: buildAdaptiveStatus(),
     };
     log("Kitchen ready. A fresh shift begins.");
     return getState();
@@ -191,7 +257,7 @@ export function createMockEngine(random: () => number = Math.random) {
 
   // Deep-clone current state so callers cannot mutate engine internals.
   function getState(): KitchenState {
-    return structuredClone(state);
+    return structuredClone({ ...state, adaptive: buildAdaptiveStatus() });
   }
 
   // Scripted navigation step toward the current pipeline station.
@@ -221,7 +287,7 @@ export function createMockEngine(random: () => number = Math.random) {
           : 1.2 + Math.sin(state.steps * 0.4 + i * 2 + offset) * 2.5
         ).toFixed(2),
       ),
-      chosen: action === state.action,
+      chosen: action === best,
     }));
   }
 
@@ -375,6 +441,10 @@ export function createMockEngine(random: () => number = Math.random) {
     state.chefs[0] = state.chef;
     state.complete = state.steps >= settings.episodeLimit;
     if (state.complete) {
+      episodesSeen++;
+      if (settings.adaptive && state.served > state.failed && difficultyLevel < 5) {
+        difficultyLevel++;
+      }
       log("Shift complete. Great work, chef!", "good");
       events.push({ type: "shift_complete", text: "Shift complete." });
     }
@@ -424,6 +494,11 @@ export function createMockEngine(random: () => number = Math.random) {
     runBatch,
     setVoteMode: (mode: VoteMode) => {
       voteMode = mode;
+    },
+    setAdaptive: (enabled: boolean, _resetController = false, level?: number) => {
+      settings = { ...settings, adaptive: enabled };
+      if (typeof level === "number") difficultyLevel = Math.max(1, Math.min(5, level));
+      return getState();
     },
   };
 }

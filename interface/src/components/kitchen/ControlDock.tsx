@@ -11,6 +11,7 @@ import {
   AudioLines,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+
 export function ControlDock({
   playing,
   onPlay,
@@ -24,6 +25,7 @@ export function ControlDock({
   listening,
   onVoiceToggle,
   onOpenVoiceTrainer,
+  isLive = false,
 }: {
   playing: boolean;
   onPlay: () => void;
@@ -37,6 +39,7 @@ export function ControlDock({
   listening?: boolean;
   onVoiceToggle?: () => void;
   onOpenVoiceTrainer?: () => void;
+  isLive?: boolean;
 }) {
   return (
     <nav className="control-dock glass" aria-label="Simulation controls">
@@ -75,10 +78,10 @@ export function ControlDock({
         variant="dock"
         onClick={onBatch}
         disabled={batch !== null}
-        title="Run 100 mock episodes"
+        title={isLive ? "Run 50 greedy RL episodes" : "Run 50 mock episodes"}
       >
         {batch !== null ? <LoaderCircle className="animate-spin" /> : <FlaskConical />}
-        <span>{batch !== null ? `${batch}%` : "Run 100 Episodes"}</span>
+        <span>{batch !== null ? `${batch}%` : "Run 50 Episodes"}</span>
       </Button>
       <Button variant="ghost" size="icon" title="Results" aria-label="Results" onClick={onResults}>
         <ChartNoAxesCombined />

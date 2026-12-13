@@ -3,21 +3,24 @@ import { X, SlidersHorizontal, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { DEFAULT_SETTINGS, type Settings } from "@/mock/mockEngine";
+
 export function SettingsDrawer({
   settings,
   onChange,
   onClose,
   narratorEnabled = true,
   onNarrator,
+  onAdaptiveToggle,
 }: {
   settings: Settings;
   onChange: (s: Settings) => void;
   onClose: () => void;
   narratorEnabled?: boolean;
   onNarrator?: (enabled: boolean) => void;
+  onAdaptiveToggle?: (enabled: boolean) => void;
 }) {
   const controls: {
-    key: keyof Omit<Settings, "rush" | "nChefs">;
+    key: keyof Omit<Settings, "rush" | "nChefs" | "adaptive">;
     label: string;
     min: number;
     max: number;
@@ -80,11 +83,30 @@ export function SettingsDrawer({
             max={control.max}
             step="1"
             value={settings[control.key]}
+            disabled={Boolean(settings.adaptive) && ["arrivalRate", "patienceMin", "patienceMax", "burnTime"].includes(control.key)}
             onChange={(e) => onChange({ ...settings, [control.key]: Number(e.target.value) })}
           />
         </div>
       ))}
       <div className="space-y-4 border-t border-border pt-5 mb-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <label htmlFor="adaptive" className="text-sm font-extrabold">
+              Adaptive difficulty
+            </label>
+            <p className="text-[11px] text-muted-foreground">
+              Auto-tunes arrival, patience &amp; burn time
+            </p>
+          </div>
+          <Switch
+            id="adaptive"
+            checked={Boolean(settings.adaptive)}
+            onCheckedChange={(adaptive) => {
+              if (onAdaptiveToggle) onAdaptiveToggle(adaptive);
+              else onChange({ ...settings, adaptive });
+            }}
+          />
+        </div>
         <div className="flex items-center justify-between">
           <label htmlFor="rush" className="text-sm font-extrabold">
             Rush hour

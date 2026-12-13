@@ -33,6 +33,29 @@ class Settings(BaseModel):
     intensity: int = 2
     episodeLimit: int = 240
     nChefs: int = 1
+    adaptive: bool = False
+
+
+# Active adaptive difficulty snapshot sent with KitchenState.
+class AdaptiveStatus(BaseModel):
+    enabled: bool = False
+    level: int = 3
+    maxLevel: int = 5
+    label: str = "Normal"
+    arrivalRate: int = 35
+    patienceMin: int = 100
+    patienceMax: int = 180
+    burnTime: int = 16
+    rush: bool = True
+    intensity: int = 2
+    deltas: dict[str, int] = {}
+    recentAvgReward: float = 0.0
+    recentSuccessRate: float = 0.0
+    windowCount: int = 0
+    windowSize: int = 5
+    cooldownRemaining: int = 0
+    episodesSeen: int = 0
+    lastTransition: dict[str, Any] | None = None
 
 
 # Active customer order shown at the bottom pass.
@@ -81,6 +104,7 @@ class KitchenState(BaseModel):
     rewardPulse: float
     cookAge: int
     events: list[dict[str, Any]] = []
+    adaptive: AdaptiveStatus | None = None
 
 
 # Single action's Q-value bar in the Agent Brain drawer.
@@ -147,3 +171,10 @@ class SetVoteModeRequest(BaseModel):
 class RunBatchRequest(BaseModel):
     n: int = 50
     condition: Condition = "Normal"
+
+
+# Adaptive difficulty toggle/configuration request payload.
+class AdaptiveToggleRequest(BaseModel):
+    enabled: bool
+    resetController: bool = False
+    level: int | None = None

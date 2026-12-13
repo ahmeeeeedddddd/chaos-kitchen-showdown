@@ -14,15 +14,18 @@ import { VoiceTrainer } from "@/components/kitchen/VoiceTrainer";
 import {
   AGENTS,
   DEFAULT_SETTINGS,
+  createEngine,
+  type AdaptiveReport,
   type AgentId,
   type Condition,
+  type EngineMode,
+  type EvaluationReport,
   type QValueEntry,
   type Result,
   type Settings,
   type VoteMode,
   type VotesResponse,
-} from "@/mock/mockEngine";
-import { createKitchenEngine, type EngineMode } from "@/engine/apiEngine";
+} from "@/engine";
 import { Narrator } from "@/voice/Narrator";
 import { WavRecorder } from "@/voice/wavRecorder";
 
@@ -52,7 +55,7 @@ function Index() {
   // Instantiate engine and narrator per mounted app (never at module scope for SSR safety).
   const [engine] = useState(() => {
     let seed = 47291;
-    return createKitchenEngine(undefined, () => {
+    return createEngine(undefined, () => {
       seed = (seed * 16807) % 2147483647;
       return seed / 2147483647;
     });
@@ -71,6 +74,8 @@ function Index() {
   const [mode, setMode] = useState<VoteMode>("Majority Voting");
   const [condition, setCondition] = useState<Condition>("Normal");
   const [results, setResults] = useState<Result[]>([]);
+  const [evaluationReport, setEvaluationReport] = useState<EvaluationReport | null>(null);
+  const [adaptiveReport, setAdaptiveReport] = useState<AdaptiveReport | null>(null);
   const [batch, setBatch] = useState<number | null>(null);
   const [qValues, setQValues] = useState<QValueEntry[]>(() => engine.getInitialQValues("Ensemble"));
   const [votes, setVotes] = useState<VotesResponse>(() => engine.getInitialVotes());
@@ -106,9 +111,26 @@ function Index() {
       if (!alive) return;
       setEngineMode(res.mode);
       setState(res.state);
-      const batchRes = await engine.runBatch(30, "Normal");
-      if (alive) setResults(batchRes);
-      if (alive) refreshBrain(agent);
+      if (res.state.adaptive) {
+        setSettings((prev) => ({
+          ...prev,
+          adaptive: res.state.adaptive?.enabled ?? Boolean(prev.adaptive),
+          arrivalRate: res.state.adaptive?.arrivalRate ?? prev.arrivalRate,
+          patienceMin: res.state.adaptive?.patienceMin ?? prev.patienceMin,
+          patienceMax: res.state.adaptive?.patienceMax ?? prev.patienceMax,
+          burnTime: res.state.adaptive?.burnTime ?? prev.burnTime,
+        }));
+      }
+      const [batchRes, evalRep, adaptRep] = await Promise.all([
+        engine.runBatch(30, "Normal"),
+        engine.getEvaluationReport(),
+        engine.getAdaptiveReport(),
+      ]);
+      if (!alive) return;
+      setResults(batchRes);
+      if (evalRep) setEvaluationReport(evalRep);
+      if (adaptRep) setAdaptiveReport(adaptRep);
+      refreshBrain(agent);
     });
     return () => {
       alive = false;
@@ -129,6 +151,18 @@ function Index() {
       const next = await engine.step(agent);
       setState(next);
       setEngineMode(engine.getMode());
+      if (next.adaptive?.enabled) {
+        setSettings((prev) => ({
+          ...prev,
+          adaptive: true,
+          arrivalRate: next.adaptive?.arrivalRate ?? prev.arrivalRate,
+          patienceMin: next.adaptive?.patienceMin ?? prev.patienceMin,
+          patienceMax: next.adaptive?.patienceMax ?? prev.patienceMax,
+          burnTime: next.adaptive?.burnTime ?? prev.burnTime,
+          rush: next.adaptive?.rush ?? prev.rush,
+          intensity: next.adaptive?.intensity ?? prev.intensity,
+        }));
+      }
       narrator.narrateStep(next, agent);
       if (next.complete) setPlaying(false);
     } finally {
@@ -163,6 +197,26 @@ function Index() {
       setSettings(normalized);
       const updated = await engine.configure(normalized);
       setState(updated);
+      refreshBrain(agent);
+    },
+    [engine, agent, refreshBrain],
+  );
+
+  // Toggle adaptive difficulty controller and sync adapted parameters.
+  const toggleAdaptive = useCallback(
+    async (enabled: boolean) => {
+      const updated = await engine.setAdaptive(enabled);
+      setState(updated);
+      setSettings((prev) => ({
+        ...prev,
+        adaptive: enabled,
+        arrivalRate: updated.adaptive?.arrivalRate ?? prev.arrivalRate,
+        patienceMin: updated.adaptive?.patienceMin ?? prev.patienceMin,
+        patienceMax: updated.adaptive?.patienceMax ?? prev.patienceMax,
+        burnTime: updated.adaptive?.burnTime ?? prev.burnTime,
+        rush: updated.adaptive?.rush ?? prev.rush,
+        intensity: updated.adaptive?.intensity ?? prev.intensity,
+      }));
       refreshBrain(agent);
     },
     [engine, agent, refreshBrain],
@@ -275,9 +329,15 @@ function Index() {
     if (batch === null) return;
     if (batch === 0) {
       let alive = true;
-      engine.runBatch(50, condition).then((res) => {
+      Promise.all([
+        engine.runBatch(50, condition),
+        engine.getEvaluationReport(),
+        engine.getAdaptiveReport(),
+      ]).then(([res, evalRep, adaptRep]) => {
         if (!alive) return;
         setResults(res);
+        if (evalRep) setEvaluationReport(evalRep);
+        if (adaptRep) setAdaptiveReport(adaptRep);
         setBatch(100);
       });
       return () => {
@@ -400,6 +460,7 @@ function Index() {
           listening={listening}
           onVoiceToggle={toggleVoiceCommand}
           onOpenVoiceTrainer={() => openDrawer("voice")}
+          isLive={engineMode === "live"}
         />
         <AnimatePresence>
           {state.rush && (
@@ -449,6 +510,7 @@ function Index() {
                 narrator.enabled = enabled;
                 if (!enabled) narrator.cancel();
               }}
+              onAdaptiveToggle={toggleAdaptive}
             />
           )}
           {drawer === "brain" && (
@@ -480,6 +542,10 @@ function Index() {
                 setResults(res);
               }}
               onClose={() => setDrawer(null)}
+              isLive={engineMode === "live"}
+              evaluationReport={evaluationReport}
+              adaptiveReport={adaptiveReport}
+              resolvePlotUrl={(u) => engine.getPlotUrl(u)}
             />
           )}
           {drawer === "voice" && (
@@ -495,6 +561,7 @@ function Index() {
           {!started && (
             <IntroOverlay
               key="intro"
+              engineMode={engineMode}
               onStart={() => {
                 setStarted(true);
                 setPlaying(true);

@@ -14,6 +14,7 @@ export interface VoiceStatus {
   commands: string[];
   counts: Record<string, number>;
   trained: boolean;
+  available?: boolean;
   report: {
     commands_trained: string[];
     samples: Record<string, number>;
@@ -35,9 +36,92 @@ export interface VoicePrediction {
   scores: Record<string, number>;
 }
 
+export interface EvaluationConditionRow {
+  agent: string;
+  reward: number;
+  success: number;
+  served: number;
+  failed: number;
+  burnt: number;
+  steps: number;
+  satisfaction: number;
+}
+
+export interface EvaluationVariationRow extends EvaluationConditionRow {
+  parameter: string;
+  setting: string;
+}
+
+export interface LearningStatsRow {
+  agent: string;
+  alpha: number | null;
+  gamma: number | null;
+  statesVisited: number;
+  greedyConvergenceEp: number;
+  trainSuccess90Ep: number | null;
+  finalTestReward: number | null;
+  finalTestSuccess: number | null;
+  curve: { episode: number; reward: number; success?: number }[];
+}
+
+export interface EvaluationReport {
+  episodesPerCondition: number;
+  seed: number;
+  conditions: Record<string, EvaluationConditionRow[]>;
+  variations: Record<string, EvaluationVariationRow[]>;
+  learning: LearningStatsRow[];
+  analysis: { title: string; body: string }[];
+  plots: { id: string; title: string; url: string }[];
+}
+
+export interface AdaptiveReport {
+  levelComparison: {
+    level: number;
+    label: string;
+    arrivalRate: number;
+    patience: string;
+    burnTime: number;
+    agent: string;
+    reward: number;
+    success: number;
+    served: number;
+    failed: number;
+  }[];
+  trajectory: {
+    episodes: number;
+    switchEpisode: number;
+    history: {
+      episode: number;
+      policy: string;
+      level: number;
+      label: string;
+      newLevel: number;
+      newLabel: string;
+      reward: number;
+      success: number;
+      transition: string;
+    }[];
+    transitions: {
+      episode: number;
+      prev_level: number;
+      new_level: number;
+      prev_label: string;
+      new_label: string;
+      direction: string;
+      reason: string;
+      avg_reward: number;
+      avg_success: number;
+    }[];
+  };
+  plotUrl: string;
+}
+
 export type EngineMode = "live" | "mock";
 
-export const DEFAULT_API_BASE = "http://127.0.0.1:8000";
+export const DEFAULT_API_BASE =
+  (typeof import.meta !== "undefined" &&
+    (import.meta as { env?: Record<string, string | undefined> }).env?.["VITE_API_URL"]) ||
+  "http://127.0.0.1:8000";
 
 // Create a per-app kitchen engine that prefers the Python FastAPI backend and falls back to mock.
 export function createKitchenEngine(
@@ -45,12 +129,15 @@ export function createKitchenEngine(
   random?: () => number,
 ) {
   const mock = createMockEngine(random);
+  const forceMock =
+    typeof import.meta !== "undefined" &&
+    (import.meta as { env?: Record<string, string | undefined> }).env?.["VITE_USE_MOCK"] === "true";
   let mode: EngineMode = "mock";
 
   // Helper for JSON API requests with a short timeout.
-  async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+  async function apiJson<T>(path: string, init?: RequestInit, timeoutMs = 15000): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch(`${baseUrl}${path}`, {
         ...init,
@@ -69,8 +156,12 @@ export function createKitchenEngine(
 
   // Probe the FastAPI health endpoint and activate live mode if reachable.
   async function connect(): Promise<{ mode: EngineMode; state: KitchenState; voiceTrained: boolean }> {
+    if (forceMock) {
+      mode = "mock";
+      return { mode, state: mock.getState(), voiceTrained: false };
+    }
     try {
-      const health = await apiJson<{ status: string; voiceTrained?: boolean }>("/health");
+      const health = await apiJson<{ status: string; voiceTrained?: boolean }>("/health", undefined, 5000);
       if (health.status === "ok") {
         mode = "live";
         const state = await apiJson<KitchenState>("/api/state");
@@ -156,7 +247,7 @@ export function createKitchenEngine(
     return mock.getVotes();
   }
 
-  // Push updated kitchen settings (including 1-chef / 2-chef toggle).
+  // Push updated kitchen settings (including 1-chef / 2-chef toggle and adaptive difficulty).
   async function configure(settings: Settings): Promise<KitchenState> {
     mock.configure(settings);
     if (mode === "live") {
@@ -164,6 +255,26 @@ export function createKitchenEngine(
         return await apiJson<KitchenState>("/api/configure", {
           method: "POST",
           body: JSON.stringify(settings),
+        });
+      } catch {
+        mode = "mock";
+      }
+    }
+    return mock.getState();
+  }
+
+  // Toggle adaptive difficulty controller on the live backend (or mock).
+  async function setAdaptive(
+    enabled: boolean,
+    resetController = false,
+    level?: number,
+  ): Promise<KitchenState> {
+    mock.setAdaptive(enabled, resetController, level);
+    if (mode === "live") {
+      try {
+        return await apiJson<KitchenState>("/api/adaptive", {
+          method: "POST",
+          body: JSON.stringify({ enabled, resetController, level }),
         });
       } catch {
         mode = "mock";
@@ -202,6 +313,32 @@ export function createKitchenEngine(
     return mock.runBatch(n, condition);
   }
 
+  // Fetch Task 6 full controlled evaluation report (tables, variations, plots, analysis).
+  async function getEvaluationReport(): Promise<EvaluationReport | null> {
+    if (mode !== "live") return null;
+    try {
+      return await apiJson<EvaluationReport>("/api/evaluation-report", undefined, 30000);
+    } catch {
+      return null;
+    }
+  }
+
+  // Fetch Task 8 adaptive difficulty report.
+  async function getAdaptiveReport(): Promise<AdaptiveReport | null> {
+    if (mode !== "live") return null;
+    try {
+      return await apiJson<AdaptiveReport>("/api/adaptive-report", undefined, 30000);
+    } catch {
+      return null;
+    }
+  }
+
+  // Resolve backend plot URL against the configured API base.
+  function getPlotUrl(relativePath: string): string {
+    if (relativePath.startsWith("http")) return relativePath;
+    return `${baseUrl}${relativePath}`;
+  }
+
   // Fetch voice command list, recorded sample counts, and HMM training status.
   async function getVoiceStatus(): Promise<VoiceStatus | null> {
     try {
@@ -211,7 +348,7 @@ export function createKitchenEngine(
     }
   }
 
-  // Upload one recorded WAV clip for a voice command.
+  // Upload one recorded WAV training sample for a command.
   async function uploadVoiceSample(command: string, wavBlob: Blob): Promise<Record<string, number>> {
     const form = new FormData();
     form.append("command", command);
@@ -261,10 +398,17 @@ export function createKitchenEngine(
     reset,
     step,
     getQValues,
+    q_values: getQValues,
     getVotes,
+    votes: getVotes,
     configure,
+    setAdaptive,
     setVoteMode,
     runBatch,
+    run_batch: runBatch,
+    getEvaluationReport,
+    getAdaptiveReport,
+    getPlotUrl,
     getVoiceStatus,
     uploadVoiceSample,
     clearVoiceSamples,
